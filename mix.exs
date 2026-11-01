@@ -26,7 +26,13 @@ defmodule RDF.XML.MixProject do
         main: "RDF.XML",
         source_url: @repo_url,
         source_ref: "v#{@version}",
-        extras: ["README.md", "CHANGELOG.md"]
+        extras: [
+          {:"README.md", [title: "About"]},
+          {:"CHANGELOG.md", [title: "CHANGELOG"]},
+          {:"CONTRIBUTING.md", [title: "CONTRIBUTING"]},
+          {:"LICENSE.md", [title: "License"]}
+        ],
+        skip_undefined_reference_warnings_on: ["CHANGELOG.md"]
       ],
 
       # Dialyzer
