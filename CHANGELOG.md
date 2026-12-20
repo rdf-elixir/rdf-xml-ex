@@ -5,6 +5,85 @@ This project adheres to [Semantic Versioning](http://semver.org/) and
 [Keep a CHANGELOG](http://keepachangelog.com).
 
 
+## Unreleased
+
+This version requires RDF.ex 4.0 and adopts its new contract for serialization formats.
+
+### Added
+
+- the metadata and capability functions of the serialization formats of RDF.ex 4.0 on
+  `RDF.XML`, e.g. `label/0`, `structure_type/0` or `write_stream_support?/0`
+- the format is also found by the names `"rdfxml"`, `"rdf/xml"` and `"xml"` and by the
+  file extension `owl`, so that e.g. `RDF.read_file("ontology.owl")` works
+- the write functions accept every `RDF.Data.Source`, i.e. also an `RDF.Description` or
+  an `RDF.Dataset`, and lists and streams of statements. Writing a dataset with named
+  graphs requires the option `on_named_graphs: :merge`.
+- the options of the decoder and encoder are declared and available with `options/0` on
+  `RDF.XML.Decoder` and `RDF.XML.Encoder`
+- the errors of the decoder contain the line of the document or, when reading from a
+  stream, the number of the stream element
+- graphs with properties in namespaces which none of the prefixes covers can be encoded:
+  the encoder declares these namespaces under generated prefixes (`ns1`, `ns2` etc.),
+  where it returned an error before
+
+### Changed
+
+- `RDF.XML.id/0` was renamed to `RDF.XML.iri/0`
+- a document which can't be parsed is always answered with an
+  `RDF.Serialization.ParseError`, where it was an `RDF.XML.ParseError` or a
+  `Saxy.ParseError` before. `RDF.XML.ParseError` was removed; what its `:message` and
+  `:help` fields contained is in the `:description` field now.
+- a property which can't be written in RDF/XML is answered with an
+  `RDF.Serialization.EncodeError`, where it was an `RDF.XML.EncodeError` before, which was
+  removed. It is raised by `write_stream/2` itself instead of while the stream is consumed,
+  unless the `:producer` returns a lazy stream. So `write_file/3` and `write_file!/3` neither
+  create nor overwrite the file then.
+- the options of the read and write functions are validated: a value of another type than
+  the declared one and an option which is given more than once raise a
+  `NimbleOptions.ValidationError`, and so does an unknown option on the functions of
+  `RDF.XML`
+- the `:producer` function always gets an `RDF.Graph`, to which the write functions convert
+  the given data. Data which can't be converted is an error, also with a `:producer` which
+  would be able to handle it; call `RDF.XML.Encoder.encode/2` or `RDF.XML.Encoder.stream/2`
+  directly in this case.
+- writing data with quoted triples returns an `RDF.Serialization.RDFStarUnsupportedError`,
+  where it raised a `FunctionClauseError` before
+- reading a file which is not valid UTF-8 returns an
+  `RDF.Serialization.InvalidEncodingError`, where it returned an `IO.StreamError` or, with
+  `stream: false`, an error which was not an exception before
+- `read_file/2` raises the `CaseClauseError` of Saxy for a document which ends within a
+  comment or a processing instruction before the root element, like `read_string/2` and
+  `read_stream/2` already did, where it returned this error before
+- `write_file/3` writes the file through a stream by default, like `write_file!/3` already
+  did, since this is faster and needs less memory for large documents. So every description
+  is written on a line of its own now, where the document was written in a single line
+  before; use the `stream: false` option to get the previous output.
+- writing is faster, and so is reading large documents
+
+### Fixed
+
+- an invalid `:base` option raised an error on the non-bang functions of the decoder,
+  instead of returning it
+- a property element with more than one node element, text between the elements of a
+  document and some invalid `rdf:ID` values raised errors of other kinds, instead of
+  returning a parse error
+- the encoder used a prefix also when the rest of the IRI of a property or type is not a
+  valid name of an XML element (e.g. `ex:123`), so that the produced document was not
+  well-formed
+- the encoder wrote a property or type under another IRI, when its IRI repeats the
+  namespace of a prefix: with the prefix `ex` for `http://example.com/` the property
+  `http://example.com/http://example.com/p` was written as `ex:p`
+- a blank node as a property raised a `FunctionClauseError` when encoding, instead of
+  returning an error
+- the `:xml_declaration` option of the encoder was ignored by the write functions which use
+  a stream, when given as a keyword list
+- `use_rdf_id: nil` raised a `FunctionClauseError` when encoding to a stream
+
+
+[Compare v1.2.2...HEAD](https://github.com/rdf-elixir/rdf-xml-ex/compare/v1.2.2...HEAD)
+
+
+
 ## v1.2.2 - 2026-10-28
 
 Elixir versions < 1.16 are no longer supported.

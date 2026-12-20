@@ -14,6 +14,7 @@ defmodule RDF.XML.Decoder.ElementNode do
   ]
 
   alias RDF.{PrefixMap, Graph, IRI}
+  alias RDF.Serialization.ParseError
   alias RDF.XML.Decoder
 
   @type t :: %__MODULE__{
@@ -68,7 +69,7 @@ defmodule RDF.XML.Decoder.ElementNode do
     case String.split(base_uri, "#") do
       [base_uri] -> {:ok, IRI.parse(base_uri)}
       [base_uri, _fragment] -> {:ok, IRI.parse(base_uri)}
-      _ -> {:error, %RDF.XML.ParseError{message: "invalid base URI: #{base_uri}"}}
+      _ -> {:error, %ParseError{description: "invalid base URI: #{base_uri}"}}
     end
   end
 
@@ -135,7 +136,7 @@ defmodule RDF.XML.Decoder.ElementNode do
             if excl_attr_present and excl_attr do
               {:halt,
                {:error,
-                %RDF.XML.ParseError{message: "rdf:nodeID can't be used with rdf:ID and rdf:about"}}}
+                %ParseError{description: "rdf:nodeID can't be used with rdf:ID and rdf:about"}}}
             else
               {:cont,
                {:ok, Map.put(rdf_attributes, name, value), property_attrs,
@@ -175,15 +176,14 @@ defmodule RDF.XML.Decoder.ElementNode do
   |> Enum.each(fn term ->
     defp attribute({unquote(term), _}, _, _) do
       {unquote(term),
-       {:error,
-        %RDF.XML.ParseError{message: "#{unquote(term)} is not allowed as as an attribute"}}}
+       {:error, %ParseError{description: "#{unquote(term)} is not allowed as as an attribute"}}}
     end
   end)
 
   Enum.each(Decoder.old_terms(), fn term ->
     defp attribute({unquote(term), _}, _, _) do
       {unquote(term),
-       {:error, %RDF.XML.ParseError{message: "#{unquote(term)} not supported in RDF/XML 1.1"}}}
+       {:error, %ParseError{description: "#{unquote(term)} not supported in RDF/XML 1.1"}}}
     end
   end)
 
@@ -198,6 +198,8 @@ defmodule RDF.XML.Decoder.ElementNode do
     end
   end
 
+  @missing_base_help "specify one in the RDF/XML document or provide one on the decoder call with the :base opt"
+
   @doc false
   def uri_reference(value, _ns_decl, base) do
     cond do
@@ -206,10 +208,10 @@ defmodule RDF.XML.Decoder.ElementNode do
 
       is_nil(base) ->
         {:error,
-         %RDF.XML.ParseError{
-           message: "use of a relative URI without providing a base URI: #{value}",
-           help:
-             "specify one in the RDF/XML document or provide one on the decoder call with the :base opt"
+         %ParseError{
+           description:
+             "use of a relative URI without providing a base URI: #{value}; " <>
+               @missing_base_help
          }}
 
       true ->
@@ -219,10 +221,8 @@ defmodule RDF.XML.Decoder.ElementNode do
 
   defp rdf_id(value, nil) do
     {:error,
-     %RDF.XML.ParseError{
-       message: "use of rdf:ID without a base URI #{value}",
-       help:
-         "specify one in the RDF/XML document or provide one on the decoder call with the :base opt"
+     %ParseError{
+       description: "use of rdf:ID without a base URI #{value}; " <> @missing_base_help
      }}
   end
 
@@ -244,12 +244,15 @@ defmodule RDF.XML.Decoder.ElementNode do
 
   defp qname_to_iri(qname, ns_declarations, name \\ nil) do
     if iri = PrefixMap.prefixed_name_to_iri(ns_declarations, qname) do
-      {:ok, iri}
+      # The string was built by appending, which leaves a reference to a binary off the heap,
+      # however short it is. Every garbage collection of the process visits it, and the graph
+      # holds one for every statement, so a copy is kept.
+      {:ok, %{iri | value: :binary.copy(iri.value)}}
     else
       {:error,
-       %RDF.XML.ParseError{
-         message: "can't resolve name #{name || qname} to URI reference",
-         help: "provide a xmlns declaration"
+       %ParseError{
+         description:
+           "can't resolve name #{name || qname} to URI reference; provide a xmlns declaration"
        }}
     end
   end
@@ -257,13 +260,13 @@ defmodule RDF.XML.Decoder.ElementNode do
   # TODO: NCNames are actually more restrictive; see https://www.w3.org/TR/REC-xml-names/#NT-NCName
   defp nc_name(<<c, _::binary>> = name) when c in ?a..?z or c in ?A..?Z or c == ?_ do
     if String.contains?(name, ~w[: /]) do
-      {:error, %RDF.XML.ParseError{message: "invalid NCName #{name}"}}
+      {:error, %ParseError{description: "invalid NCName #{name}"}}
     else
       {:ok, name}
     end
   end
 
   defp nc_name(name) do
-    {:error, %RDF.XML.ParseError{message: "invalid NCName #{name}"}}
+    {:error, %ParseError{description: "invalid NCName #{name}"}}
   end
 end

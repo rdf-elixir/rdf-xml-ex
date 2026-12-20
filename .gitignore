@@ -4,6 +4,9 @@
 # If you run "mix test --cover", coverage assets end up here.
 /cover/
 
+# Temporary files, e.g. from tests
+/tmp/
+
 # The directory Mix downloads your dependencies sources to.
 /deps/
 
@@ -27,3 +30,5 @@ rdf_xml-*.tar
 /priv/plts/*.plt.hash
 
 .tool-versions*
+
+/magma

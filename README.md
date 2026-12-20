@@ -36,7 +36,7 @@ The [RDF-XML.ex](https://hex.pm/packages/rdf_xml) Hex package can be installed a
 
 ```elixir
 def deps do
-  [{:rdf_xml, "~> 1.1"}]
+  [{:rdf_xml, "~> 2.0"}]
 end
 ```
 

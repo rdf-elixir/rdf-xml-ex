@@ -7,6 +7,7 @@ defmodule RDF.XML.Decoder.Grammar.Rules do
   alias RDF.XML.Decoder.ElementNode
   alias RDF.XML.Decoder.Grammar.{ElementRule, AlternationRule, SequenceRule, LiteralRule}
   alias RDF.{Graph, Description, Literal, LangString}
+  alias RDF.Serialization.ParseError
 
   alias __MODULE__
 
@@ -182,7 +183,10 @@ defmodule RDF.XML.Decoder.Grammar.Rules do
     end
 
     def at_end(%{t: nil}, _, _) do
-      {:error, "this case should happen only during elimination of alternative productions"}
+      {:error,
+       %ParseError{
+         description: "this case should happen only during elimination of alternative productions"
+       }}
     end
 
     def at_end(cxt, graph, bnodes) do
@@ -221,7 +225,17 @@ defmodule RDF.XML.Decoder.Grammar.Rules do
     end
 
     def at_end(%{children: nil}, _, _) do
-      {:error, "this case should happen only during elimination of alternative productions"}
+      {:error,
+       %ParseError{
+         description: "this case should happen only during elimination of alternative productions"
+       }}
+    end
+
+    def at_end(%{children: [_, _ | _]} = cxt, _, _) do
+      {:error,
+       %ParseError{
+         description: "property element #{cxt.element.name} contains more than one node element"
+       }}
     end
 
     def at_end(%{children: [n]} = cxt, graph, bnodes) do

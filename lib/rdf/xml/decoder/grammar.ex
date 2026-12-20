@@ -4,6 +4,7 @@ defmodule RDF.XML.Decoder.Grammar do
   alias RDF.XML.Decoder.Grammar.{Rule, Rules, LiteralRule}
   alias RDF.XML.Decoder.ElementNode
   alias RDF.{Graph, BlankNode}
+  alias RDF.Serialization.ParseError
 
   @type state :: {
           Rule.context() | [Rule.context()] | nil,
@@ -12,23 +13,23 @@ defmodule RDF.XML.Decoder.Grammar do
           MapSet.t()
         }
 
+  @spec initial_state(keyword) :: {:ok, state} | {:error, Exception.t()}
   def initial_state(opts) do
-    {
-      Rules.Doc.new(nil),
-      Graph.new(base_iri: initial_base_uri(opts)),
-      BlankNode.Generator.Increment.new(prefix: Keyword.get(opts, :bnode_prefix, "b")),
-      MapSet.new()
-    }
+    with {:ok, base_uri} <- initial_base_uri(opts) do
+      {:ok,
+       {
+         Rules.Doc.new(nil),
+         Graph.new(base_iri: base_uri),
+         BlankNode.Generator.Increment.new(prefix: Keyword.get(opts, :bnode_prefix, "b")),
+         MapSet.new()
+       }}
+    end
   end
 
   defp initial_base_uri(opts) do
     opts
     |> Keyword.get(:base, Keyword.get(opts, :base_iri, RDF.default_base_iri()))
     |> ElementNode.normalize_base_uri()
-    |> case do
-      {:ok, base_uri} -> base_uri
-      {:error, error} -> raise error
-    end
   end
 
   @spec apply_production(
@@ -99,7 +100,7 @@ defmodule RDF.XML.Decoder.Grammar do
         }
 
       %{} ->
-        {:error, %RDF.XML.ParseError{message: "no rule matches"}}
+        {:error, %ParseError{description: "no rule matches"}}
     end
   end
 
@@ -126,7 +127,7 @@ defmodule RDF.XML.Decoder.Grammar do
 
   defp check_rdf_id(rdf_id, rdf_ids) do
     if MapSet.member?(rdf_ids, rdf_id) do
-      {:error, %RDF.XML.ParseError{message: "multiple uses of ID #{rdf_id}"}}
+      {:error, %ParseError{description: "multiple uses of ID #{rdf_id}"}}
     else
       {:ok, MapSet.put(rdf_ids, rdf_id)}
     end

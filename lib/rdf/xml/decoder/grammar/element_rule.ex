@@ -1,6 +1,7 @@
 defmodule RDF.XML.Decoder.Grammar.ElementRule do
   @moduledoc false
 
+  alias RDF.Serialization.ParseError
   alias RDF.XML.Decoder.Grammar.Rule
   alias RDF.XML.Decoder.ElementNode
 
@@ -18,8 +19,8 @@ defmodule RDF.XML.Decoder.Grammar.ElementRule do
       end
     else
       {:error,
-       %RDF.XML.ParseError{
-         message: "element #{element.name} is not conform with rule #{rule}"
+       %ParseError{
+         description: "element #{element.name} is not conform with rule #{rule}"
        }}
     end
   end

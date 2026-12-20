@@ -5,6 +5,7 @@ defmodule RDF.XML.DecoderTest do
 
   alias RDF.XML.Decoder
   alias RDF.{Turtle, Graph}
+  alias RDF.Serialization.ParseError
 
   import RDF.Sigils
 
@@ -416,15 +417,50 @@ defmodule RDF.XML.DecoderTest do
   end
 
   test "an empty default namespace declaration removes the default namespace" do
-    assert {:error, %RDF.XML.ParseError{message: "can't resolve name name to URI reference"}} =
-             Decoder.decode("""
-             <?xml version="1.0" encoding="utf-8"?>
-             <rdf:RDF xmlns="http://example.org/ont#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
-               <SomeClass rdf:about="http://example.org/x">
-                 <name xmlns="">x</name>
-               </SomeClass>
-             </rdf:RDF>
-             """)
+    assert Decoder.decode("""
+           <?xml version="1.0" encoding="utf-8"?>
+           <rdf:RDF xmlns="http://example.org/ont#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+             <SomeClass rdf:about="http://example.org/x">
+               <name xmlns="">x</name>
+             </SomeClass>
+           </rdf:RDF>
+           """) ==
+             {:error,
+              %ParseError{
+                format: RDF.XML,
+                line: 4,
+                description:
+                  "can't resolve name name to URI reference; provide a xmlns declaration"
+              }}
+  end
+
+  test "the IRIs of short element names are stored on the heap" do
+    xml =
+      ~S[<rdf:RDF xmlns:ex="http://example.com/" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">] <>
+        ~S[<ex:C rdf:nodeID="s"><ex:p/></ex:C></rdf:RDF>]
+
+    # in a process of its own, since the binaries a process refers to are looked at
+    task =
+      Task.async(fn ->
+        iris =
+          for {_, p, o} <- xml |> Decoder.decode!() |> Graph.triples(),
+              %RDF.IRI{value: value} <- [p, o],
+              do: value
+
+        :erlang.garbage_collect()
+        {Process.info(self(), :binary), Enum.sort(iris)}
+      end)
+
+    assert {{:binary, binaries}, iris} = Task.await(task)
+
+    assert iris == [
+             "http://example.com/C",
+             "http://example.com/p",
+             "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
+           ]
+
+    # only the document itself
+    assert Enum.map(binaries, fn {_, size, _} -> size end) -- [byte_size(xml)] == []
   end
 
   test "the xml:base is stored in the base_uri field of the graph" do
@@ -450,7 +486,7 @@ defmodule RDF.XML.DecoderTest do
   end
 
   test "use of relative URIs without a base results in an error" do
-    assert {:error, %RDF.XML.ParseError{}} =
+    assert {:error, %ParseError{format: RDF.XML, line: 3}} =
              Decoder.decode("""
              <?xml version="1.0" encoding="utf-8"?>
              <rdf:RDF xmlns:contact="http://www.w3.org/2000/10/swap/pim/contact#" xmlns:eric="http://www.w3.org/People/EM/contact#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
@@ -458,6 +494,105 @@ defmodule RDF.XML.DecoderTest do
                </rdf:Description>
              </rdf:RDF>
              """)
+  end
+
+  test "an invalid base option results in an error" do
+    xml = ~S[<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"/>]
+    error = %ParseError{format: RDF.XML, description: "invalid base URI: http://a#b#c"}
+
+    assert Decoder.decode(xml, base: "http://a#b#c") == {:error, error}
+    assert Decoder.decode_from_stream([xml], base: "http://a#b#c") == {:error, error}
+
+    assert_raise ParseError, "RDF/XML parse error: invalid base URI: http://a#b#c", fn ->
+      Decoder.decode!(xml, base: "http://a#b#c")
+    end
+  end
+
+  test "text between elements results in an error" do
+    for {xml, element} <- [
+          {~S[<rdf:Description rdf:about="http://example.com/S"/>text], "rdf:RDF"},
+          {~S[<rdf:Description><ex:p>Foo</ex:p>text</rdf:Description>], "rdf:Description"}
+        ] do
+      assert Decoder.decode(
+               ~S[<rdf:RDF xmlns:ex="http://example.com/" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">] <>
+                 xml <> ~S[</rdf:RDF>]
+             ) ==
+               {:error,
+                %ParseError{
+                  format: RDF.XML,
+                  line: 1,
+                  description: "unexpected characters in element #{element}: text"
+                }}
+    end
+  end
+
+  test "a rdf:ID which doesn't result in a valid IRI results in an error" do
+    assert Decoder.decode(
+             ~S[<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:ID="a b"/></rdf:RDF>],
+             base: "http://example.com/"
+           ) ==
+             {:error,
+              %ParseError{
+                format: RDF.XML,
+                description: ~S[Invalid IRI: "http://example.com/#a b"]
+              }}
+  end
+
+  test "multiple node elements in a property element result in an error" do
+    for {space, line} <- [{"", 1}, {"\n  ", 4}] do
+      error = %ParseError{
+        format: RDF.XML,
+        line: line,
+        description: "property element ex:p contains more than one node element"
+      }
+
+      xml =
+        ~S[<rdf:RDF xmlns:ex="http://example.com/" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">] <>
+          ~S[<rdf:Description rdf:about="http://example.com/S">] <>
+          Enum.join(
+            [
+              ~S[<ex:p>],
+              ~S[<rdf:Description rdf:about="http://example.com/O1"/>],
+              ~S[<rdf:Description rdf:about="http://example.com/O2"/>],
+              ~S[</ex:p>]
+            ],
+            space
+          ) <>
+          ~S[</rdf:Description></rdf:RDF>]
+
+      assert Decoder.decode(xml) == {:error, error}
+
+      assert_raise ParseError, Exception.message(error), fn -> Decoder.decode!(xml) end
+    end
+  end
+
+  describe "the line of an error" do
+    @xmlns ~S[xmlns:ex="http://example.com/" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"]
+
+    for {name, xml, line, description} <- [
+          {"in the XML syntax", ["<rdf:RDF #{@xmlns}>\n", "<rdf:Description>\n", "</ex:S>\n"], 3,
+           ~S[unexpected ending tag "ex:S", expected tag: "rdf:Description"]},
+          {"in the RDF/XML grammar",
+           ["<rdf:RDF #{@xmlns}>\n", ~s[<rdf:Description\n], ~s[ rdf:bagID="b">\n]], 3,
+           "rdf:bagID not supported in RDF/XML 1.1"},
+          {"at the end of the document", ["<rdf:RDF #{@xmlns}>\n", "<rdf:Description>"], 2,
+           "unexpected end of input, expected token: :content"},
+          {"at the end of a document which ends with a line break",
+           ["<rdf:RDF #{@xmlns}>\n", "<rdf:Description>\n"], 2,
+           "unexpected end of input, expected token: :chardata"},
+          {"in an empty document", [], 1, "unexpected end of input, expected token: :lt"}
+        ] do
+      test name do
+        error = %ParseError{
+          format: RDF.XML,
+          line: unquote(line),
+          description: unquote(description)
+        }
+
+        assert unquote(xml) |> Enum.join() |> Decoder.decode() == {:error, error}
+        assert Decoder.decode_from_stream(unquote(xml)) == {:error, error}
+      end
+    end
   end
 
   @tag skip:

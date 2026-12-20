@@ -1,6 +1,7 @@
 defmodule RDF.XML.Decoder.Grammar.Rule do
   @moduledoc false
 
+  alias RDF.Serialization.ParseError
   alias RDF.XML.Decoder.ElementNode
 
   @type t :: module
@@ -40,8 +41,8 @@ defmodule RDF.XML.Decoder.Grammar.Rule do
 
   def apply_production(%rule{} = cxt, nil, new_element, _, _) do
     {:error,
-     %RDF.XML.ParseError{
-       message: "element #{new_element.name} is not applicable in #{rule.element(cxt).name}"
+     %ParseError{
+       description: "element #{new_element.name} is not applicable in #{rule.element(cxt).name}"
      }}
   end
 
@@ -56,7 +57,7 @@ defmodule RDF.XML.Decoder.Grammar.Rule do
     |> case do
       {[], _} ->
         {:error,
-         %RDF.XML.ParseError{message: "no rule matches for alternatives: #{inspect(alt_rules)}"}}
+         %ParseError{description: "no rule matches for alternatives: #{inspect(alt_rules)}"}}
 
       {[result], bnodes} ->
         {:ok, {result, bnodes}}
@@ -210,8 +211,8 @@ defmodule RDF.XML.Decoder.Grammar.Rule do
           {:ok, cxt}
         else
           {:error,
-           %RDF.XML.ParseError{
-             message: "unexpected characters in element #{cxt.element.name}: #{characters}"
+           %ParseError{
+             description: "unexpected characters in element #{element(cxt).name}: #{characters}"
            }}
         end
       end

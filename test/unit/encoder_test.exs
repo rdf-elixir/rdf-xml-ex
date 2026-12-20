@@ -6,8 +6,9 @@ defmodule RDF.XML.EncoderTest do
 
   doctest RDF.XML.Encoder
 
-  alias RDF.XML.Encoder
+  alias RDF.XML.{Decoder, Encoder}
   alias RDF.{Graph, IRI, XSD, Turtle}
+  alias RDF.Serialization.EncodeError
 
   import RDF.Sigils
 
@@ -323,6 +324,199 @@ defmodule RDF.XML.EncoderTest do
                ~S[</rdf:RDF>]
   end
 
+  describe "properties without a fitting prefix" do
+    @rdf_ns ~S[xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"]
+
+    test "their namespaces are declared under generated prefixes" do
+      graph =
+        Graph.new([
+          {EX.S, ~I<http://example.org/b#p>, ~L"1"},
+          {EX.S, ~I<http://example.org/a/p>, EX.O},
+          {EX.S2, ~I<http://example.org/a/q>, ~B"b"}
+        ])
+
+      declarations =
+        @rdf_ns <> ~S[ xmlns:ns1="http://example.org/a/" xmlns:ns2="http://example.org/b#"]
+
+      description1 =
+        ~S[<rdf:Description rdf:about="http://example.com/S">] <>
+          ~S[<ns1:p rdf:resource="http://example.com/O"/><ns2:p>1</ns2:p></rdf:Description>]
+
+      description2 =
+        ~S[<rdf:Description rdf:about="http://example.com/S2">] <>
+          ~S[<ns1:q rdf:nodeID="b"/></rdf:Description>]
+
+      assert (result = Encoder.encode!(graph, prefixes: [])) ==
+               ~S[<?xml version="1.0" encoding="utf-8"?>] <>
+                 "<rdf:RDF #{declarations}>" <> description1 <> description2 <> "</rdf:RDF>"
+
+      assert graph |> Encoder.stream(prefixes: []) |> Enum.to_list() == [
+               ~s[<?xml version="1.0" encoding="utf-8"?>\n],
+               "<rdf:RDF #{declarations}>\n",
+               description1 <> "\n",
+               description2 <> "\n",
+               "</rdf:RDF>"
+             ]
+
+      assert result |> Decoder.decode!() |> Graph.isomorphic?(graph)
+    end
+
+    test "given prefixes are kept and not shadowed" do
+      graph =
+        Graph.new(
+          [
+            {EX.S, EX.p(), ~L"1"},
+            {EX.S, ~I<http://example.org/a#p>, ~L"2"},
+            {EX.S, ~I<http://example.org/b#p>, ~L"3"}
+          ],
+          prefixes: [ns1: EX, ns3: "http://example.org/unused#"]
+        )
+
+      result =
+        ~S[<?xml version="1.0" encoding="utf-8"?>] <>
+          ~s[<rdf:RDF xmlns:ns1="http://example.com/" xmlns:ns3="http://example.org/unused#" #{@rdf_ns}] <>
+          ~S[ xmlns:ns2="http://example.org/a#" xmlns:ns4="http://example.org/b#">] <>
+          ~S[<rdf:Description rdf:about="http://example.com/S">] <>
+          ~S[<ns1:p>1</ns1:p><ns2:p>2</ns2:p><ns4:p>3</ns4:p>] <>
+          ~S[</rdf:Description></rdf:RDF>]
+
+      assert Encoder.encode!(graph) == result
+      assert result |> Decoder.decode!() |> Graph.triples() == Graph.triples(graph)
+    end
+
+    test "a given prefix is not used, when it doesn't leave an XML name" do
+      for {iri, namespace, name} <- [
+            {"http://example.com/123abc", "http://example.com/123", "abc"},
+            {"http://example.com/a%20b", "http://example.com/a%20", "b"},
+            {"http://example.com/a:b", "http://example.com/a:", "b"},
+            {"http://example.com/a/b", "http://example.com/a/", "b"},
+            {"http://example.com/?a=1&b", "http://example.com/?a=1&amp;", "b"}
+          ] do
+        graph = Graph.new({EX.S, RDF.iri(iri), ~L"Foo"}, prefixes: [ex: EX])
+
+        assert (result = Encoder.encode!(graph)) ==
+                 ~S[<?xml version="1.0" encoding="utf-8"?>] <>
+                   ~s[<rdf:RDF xmlns:ex="http://example.com/" #{@rdf_ns} xmlns:ns1="#{namespace}">] <>
+                   ~S[<rdf:Description rdf:about="http://example.com/S">] <>
+                   "<ns1:#{name}>Foo</ns1:#{name}></rdf:Description></rdf:RDF>"
+
+        assert result |> Decoder.decode!() |> Graph.triples() == Graph.triples(graph)
+      end
+    end
+
+    test "another given prefix which leaves an XML name is used" do
+      graph =
+        Graph.new({EX.S, ~I<http://example.com/1a>, ~L"Foo"},
+          prefixes: [a: EX, b: "http://example.com/1"]
+        )
+
+      assert Encoder.encode!(graph) ==
+               ~S[<?xml version="1.0" encoding="utf-8"?>] <>
+                 ~s[<rdf:RDF xmlns:a="http://example.com/" xmlns:b="http://example.com/1" #{@rdf_ns}>] <>
+                 ~S[<rdf:Description rdf:about="http://example.com/S">] <>
+                 ~S[<b:a>Foo</b:a></rdf:Description></rdf:RDF>]
+    end
+
+    test "a given prefix is not used, when the IRI repeats its namespace" do
+      graph =
+        Graph.new(
+          [
+            {EX.S, ~I<http://example.com/http://example.com/p>, ~L"Foo"},
+            {EX.S, RDF.type(), ~I<http://example.com/http://example.com/T>}
+          ],
+          prefixes: [ex: EX]
+        )
+
+      assert (result = Encoder.encode!(graph)) ==
+               ~S[<?xml version="1.0" encoding="utf-8"?>] <>
+                 ~s[<rdf:RDF xmlns:ex="http://example.com/" #{@rdf_ns}] <>
+                 ~S[ xmlns:ns1="http://example.com/http://example.com/">] <>
+                 ~S[<rdf:Description rdf:about="http://example.com/S">] <>
+                 ~S[<ns1:p>Foo</ns1:p>] <>
+                 ~S[<rdf:type rdf:resource="http://example.com/http://example.com/T"/>] <>
+                 ~S[</rdf:Description></rdf:RDF>]
+
+      assert result |> Decoder.decode!() |> Graph.triples() == Graph.triples(graph)
+    end
+
+    test "names with non-ASCII characters" do
+      graph = Graph.new({EX.S, ~I<http://example.com/größe>, ~L"Foo"}, prefixes: [ex: EX])
+
+      assert (result = Encoder.encode!(graph)) == xml_description("<ex:größe>Foo</ex:größe>")
+      assert result |> Decoder.decode!() |> Graph.triples() == Graph.triples(graph)
+    end
+
+    test "properties which can't be written" do
+      for {property, description} <- [
+            {~I<http://example.com/123>,
+             "property http://example.com/123 can't be written in RDF/XML, " <>
+               "since it can't be split into a namespace and an XML name"},
+            {~I<http://example.com/>,
+             "property http://example.com/ can't be written in RDF/XML, " <>
+               "since it can't be split into a namespace and an XML name"},
+            {~B"p", "blank node _:p can't be written as a property in RDF/XML"}
+          ] do
+        graph = Graph.new([{EX.S, EX.p(), EX.O}, {EX.S, property, EX.O}], prefixes: [ex: EX])
+        error = %EncodeError{format: RDF.XML, description: description}
+
+        assert Encoder.encode(graph) == {:error, error}
+
+        # already by the call, not when the stream is consumed
+        assert_raise EncodeError, Exception.message(error), fn -> Encoder.stream(graph) end
+      end
+    end
+
+    test "properties which can't be written, but are not produced" do
+      graph =
+        Graph.new([{EX.S, EX.p(), ~L"Foo"}, {EX.S2, ~I<http://example.com/123>, ~L"Bar"}],
+          prefixes: [ex: EX]
+        )
+
+      for producer <- [
+            &[Graph.description(&1, EX.S)],
+            &Stream.reject(Graph.descriptions(&1), fn d -> d.subject == RDF.iri(EX.S2) end)
+          ] do
+        assert Encoder.encode!(graph, producer: producer) ==
+                 xml_description("<ex:p>Foo</ex:p>")
+
+        assert graph |> Encoder.stream(producer: producer) |> Enum.at(2) ==
+                 ~s[<rdf:Description rdf:about="http://example.com/S"><ex:p>Foo</ex:p></rdf:Description>\n]
+      end
+    end
+
+    test "with a producer which returns a lazy stream" do
+      graph =
+        Graph.new([
+          {EX.S, ~I<http://example.org/a#p>, EX.O},
+          {EX.S, ~I<http://example.org/b#p>, XSD.integer(1)},
+          {EX.S, EX.p(), ~L"Foo"}
+        ])
+
+      opts = [prefixes: [ex: EX], producer: &Stream.map(Graph.descriptions(&1), fn d -> d end)]
+
+      assert Encoder.encode!(graph, opts) == Encoder.encode!(graph, prefixes: [ex: EX])
+
+      # the prefixes are not known at the root element, so they are declared where they are used
+      assert (result = graph |> Encoder.stream(opts) |> Enum.join()) ==
+               ~s[<?xml version="1.0" encoding="utf-8"?>\n] <>
+                 ~s[<rdf:RDF xmlns:ex="http://example.com/" #{@rdf_ns}>\n] <>
+                 ~S[<rdf:Description rdf:about="http://example.com/S">] <>
+                 ~S[<ex:p>Foo</ex:p>] <>
+                 ~S[<ns1:p xmlns:ns1="http://example.org/a#" rdf:resource="http://example.com/O"/>] <>
+                 ~S[<ns1:p xmlns:ns1="http://example.org/b#" rdf:datatype="http://www.w3.org/2001/XMLSchema#integer">1</ns1:p>] <>
+                 ~s[</rdf:Description>\n] <>
+                 ~S[</rdf:RDF>]
+
+      assert result |> Decoder.decode!() |> Graph.triples() == Graph.triples(graph)
+    end
+  end
+
+  test "a type which a prefix doesn't leave an XML name of is written as a property" do
+    assert Graph.new({EX.S, RDF.type(), ~I<http://example.com/123>}, prefixes: [ex: EX])
+           |> Encoder.encode!() ==
+             xml_description(~S[<rdf:type rdf:resource="http://example.com/123"/>])
+  end
+
   test "stream/2" do
     expected_result =
       ~s[<?xml version="1.0" encoding="utf-8"?>\n] <>
@@ -382,6 +576,24 @@ defmodule RDF.XML.EncoderTest do
     string_stream = Encoder.stream(@example_graph, mode: :string, xml_declaration: false)
     assert Enum.all?(string_stream, &is_binary/1)
     assert Enum.join(string_stream) == expected_result
+  end
+
+  test "the xml_declaration option with a keyword list" do
+    graph = Graph.new({EX.S, EX.p(), ~L"Foo"}, prefixes: [ex: EX])
+
+    for {xml_declaration, expected} <- [
+          {[version: "1.0"], ~S[<?xml version="1.0"?>]},
+          {[version: "1.0", encoding: "UTF-8", standalone: true],
+           ~S[<?xml version="1.0" encoding="UTF-8" standalone="yes"?>]}
+        ] do
+      opts = [xml_declaration: xml_declaration]
+
+      assert String.starts_with?(Encoder.encode!(graph, opts), expected <> "<rdf:RDF ")
+
+      for mode <- [:string, :iodata] do
+        assert Enum.at(Encoder.stream(graph, [mode: mode] ++ opts), 0) == expected <> "\n"
+      end
+    end
   end
 
   test "stream_support?/0" do

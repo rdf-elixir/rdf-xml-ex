@@ -1,4 +1,70 @@
 defmodule RDF.XML.Encoder do
+  @base_type [
+    type: {:or, [:string, :atom, {:struct, RDF.IRI}, {:struct, URI}]},
+    type_doc: "`t:RDF.IRI.coercible/0`"
+  ]
+
+  @options [
+    base:
+      @base_type ++
+        [
+          doc: """
+          Allows to specify the base URI to be used for a `xml:base` declaration.
+          If not specified the one from the given graph is used or if there is also none
+          specified for the graph the `RDF.default_base_iri/0`.
+          """
+        ],
+    base_iri: @base_type ++ [doc: "An alias for `:base`."],
+    prefixes: [
+      type: :any,
+      doc: """
+      Allows to specify the prefixes to be used as a `RDF.PrefixMap` or anything from
+      which a `RDF.PrefixMap` can be created with `RDF.PrefixMap.new/1`.
+      If not specified the ones from the given graph are used or if these are also not
+      present the `RDF.default_prefixes/0`.
+      Namespaces of properties which are missing are declared under generated prefixes.
+      See below.
+      """
+    ],
+    implicit_base: [
+      type: {:or, [:boolean, nil]},
+      type_doc: "`t:boolean/0`",
+      doc: """
+      Allows to specify that the used base URI should not be encoded in the generated
+      serialization. The default is `false`.
+      """
+    ],
+    use_rdf_id: [
+      type: {:or, [:boolean, {:fun, 1}, nil]},
+      type_doc: "`t:boolean/0` | `(RDF.Description.t() -> boolean)`",
+      doc: """
+      Allows to determine if `rdf:ID` should be used when possible. You can either
+      provide a boolean value or a function which should return a boolean value for a
+      given `RDF.Description`. The default is `false`.
+      """
+    ],
+    xml_declaration: [
+      type: {:or, [:boolean, :keyword_list]},
+      type_doc: "`t:boolean/0` | `t:keyword/0`",
+      doc: """
+      Allows to specify the XML declaration. Possible values:
+      - `true`: produces the default `<?xml version="1.0" encoding="utf-8"?>` declaration
+      - `false`: omits the XML declaration
+      - a keyword list as supported for the `prolog` argument of `Saxy.encode!/2`
+
+      The default is `true`.
+      """
+    ],
+    producer: [
+      type: {:or, [{:fun, 1}, nil]},
+      type_doc: "`(RDF.Graph.t() -> Enumerable.t(RDF.Description.t()))`",
+      doc: """
+      Allows to provide a producer function, which will get the `RDF.Graph` to be encoded
+      and should produce a stream of the descriptions to be encoded. See below.
+      """
+    ]
+  ]
+
   @moduledoc """
   An encoder for RDF/XML serializations of RDF.ex data structures.
 
@@ -6,51 +72,58 @@ defmodule RDF.XML.Encoder do
   functions directly, but via one of the `write_` functions on the `RDF.XML` format
   module or the generic `RDF.Serialization` module.
 
-
   ## Options
 
-  - `:base`: : Allows to specify the base URI to be used for a `xml:base` declaration.
-    If not specified the one from the given graph is used or if there is also none
-    specified for the graph the `RDF.default_base_iri/0`.
-  - `:prefixes`: Allows to specify the prefixes to be used as a `RDF.PrefixMap` or
-    anything from which a `RDF.PrefixMap` can be created with `RDF.PrefixMap.new/1`.
-    If not specified the ones from the given graph are used or if these are also not
-    present the `RDF.default_prefixes/0`.
-  - `:implicit_base`: Allows to specify that the used base URI should not be encoded
-    in the generated serialization (default: `false`).
-  - `:use_rdf_id`: Allows to determine if `rdf:ID` should be used when possible.
-     You can either provide a boolean value or a function which should return a boolean
-     value for a given `RDF.Description`. (default: `false`)
-  - `:xml_declaration`: Allows to specify the XML declaration. Possible values:
-    - `true` (default): produces the default `<?xml version="1.0" encoding="utf-8"?>` declaration
-    - `false`: omits the XML declaration
-    - any value supported for `prolog` argument of `Saxy.encode!/2`
-      (only available on `encode/2`, not on `stream/2`)
-  - `:producer`: This option allows you to provide a producer function, which will get
-    the input data (usually a `RDF.Graph`) and should produce a stream of the descriptions
-    to be encoded. This allows you to control the order of the descriptions, apply filters
-    etc.
+  #{NimbleOptions.docs(@options)}
 
-          iex> RDF.Graph.new([
-          ...>   EX.S1 |> EX.p1(EX.O1),
-          ...>   EX.S2 |> EX.p2(EX.O2),
-          ...> ])
-          ...> |> RDF.XML.write_string!(
-          ...>     prefixes: [ex: EX],
-          ...>     producer: fn graph ->
-          ...>       {first, rest} = RDF.Graph.pop(graph, EX.S2)
-          ...>       Stream.concat([first], RDF.Graph.descriptions(rest))
-          ...>     end)
-          ~S(<?xml version="1.0" encoding="utf-8"?><rdf:RDF xmlns:ex="http://example.com/" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\
+  ## Namespaces of properties
+
+  RDF/XML writes a property as an XML element, for whose name a namespace must be declared.
+  When none of the prefixes fits, the IRI is split before the longest XML name at its end
+  and the namespace is declared under a generated prefix: `ns1`, `ns2` etc.
+
+      iex> RDF.Graph.new(EX.S |> EX.p(EX.O))
+      ...> |> RDF.XML.write_string!(prefixes: [])
+      ~S(<?xml version="1.0" encoding="utf-8"?><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:ns1="http://example.com/">\
+  <rdf:Description rdf:about="http://example.com/S"><ns1:p rdf:resource="http://example.com/O"/></rdf:Description>\
+  </rdf:RDF>)
+
+  A property without such a name at its end, e.g. `http://example.com/123`, can't be written
+  in RDF/XML at all, which is an `RDF.Serialization.EncodeError`.
+
+  ## Producer functions
+
+  The `:producer` option allows you to control the order of the descriptions, apply
+  filters etc.
+
+      iex> RDF.Graph.new([
+      ...>   EX.S1 |> EX.p1(EX.O1),
+      ...>   EX.S2 |> EX.p2(EX.O2),
+      ...> ])
+      ...> |> RDF.XML.write_string!(
+      ...>     prefixes: [ex: EX],
+      ...>     producer: fn graph ->
+      ...>       {first, rest} = RDF.Graph.pop(graph, EX.S2)
+      ...>       Stream.concat([first], RDF.Graph.descriptions(rest))
+      ...>     end)
+      ~S(<?xml version="1.0" encoding="utf-8"?><rdf:RDF xmlns:ex="http://example.com/" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\
   <rdf:Description rdf:about="http://example.com/S2"><ex:p2 rdf:resource="http://example.com/O2"/></rdf:Description>\
   <rdf:Description rdf:about="http://example.com/S1"><ex:p1 rdf:resource="http://example.com/O1"/></rdf:Description>\
   </rdf:RDF>)
 
+  When the function returns a lazy stream like in this example, its properties are not known
+  before it is consumed, which makes two differences on `stream/2`: generated prefixes are
+  declared on the property elements, and a property which can't be written raises in the
+  middle of the stream. A file which is written through it is incomplete then. Return a
+  list or use the `stream: false` option to avoid this.
   """
 
-  use RDF.Serialization.Encoder
+  # Streaming is preferred, since files are written faster with it and with a lower memory peak.
+  use RDF.Serialization.Encoder, streaming: :preferred, options: @options
 
   alias RDF.{Description, Graph, Dataset, IRI, BlankNode, Literal, LangString, XSD, PrefixMap}
+  alias RDF.Serialization.EncodeError
+  alias RDF.XML.NCName
   import RDF.Utils
   import Saxy.XML
 
@@ -62,21 +135,20 @@ defmodule RDF.XML.Encoder do
   For a description of the available options see the [module documentation](`RDF.XML.Encoder`).
   """
   @impl RDF.Serialization.Encoder
-  @spec encode(Graph.t(), keyword) :: {:ok, String.t()} | {:error, any}
+  @spec encode(Graph.t(), keyword) :: {:ok, String.t()} | {:error, Exception.t()}
   def encode(data, opts \\ []) do
     base = Keyword.get(opts, :base, Keyword.get(opts, :base_iri)) |> base_iri(data)
     prefixes = Keyword.get(opts, :prefixes) |> prefix_map(data)
     use_rdf_id = Keyword.get(opts, :use_rdf_id) || false
+    descriptions = data |> descriptions(opts) |> Enum.to_list()
 
-    xml_declaration =
-      case Keyword.get(opts, :xml_declaration, true) do
-        true -> [version: "1.0", encoding: :utf8]
-        false -> nil
-        xml_declaration when is_list(xml_declaration) -> xml_declaration
-      end
-
-    with {:ok, root} <- document(data, base, prefixes, use_rdf_id, opts) do
-      {:ok, Saxy.encode!(root, xml_declaration)}
+    with {:ok, property_name, generated_prefixes} <- property_names(descriptions, prefixes),
+         {:ok, elements} <-
+           map_while_ok(descriptions, &description(&1, base, prefixes, use_rdf_id, property_name)) do
+      {:ok,
+       "rdf:RDF"
+       |> element(ns_declarations(prefixes, generated_prefixes, base, opts), elements)
+       |> Saxy.encode!(xml_declaration(opts))}
     end
   end
 
@@ -94,13 +166,20 @@ defmodule RDF.XML.Encoder do
   def stream(data, opts \\ []) do
     base = Keyword.get(opts, :base, Keyword.get(opts, :base_iri)) |> base_iri(data)
     prefixes = Keyword.get(opts, :prefixes) |> prefix_map(data)
-    use_rdf_id = Keyword.get(opts, :use_rdf_id, false)
+    use_rdf_id = Keyword.get(opts, :use_rdf_id) || false
     stream_mode = Keyword.get(opts, :mode, :string)
-    input = input(data, opts)
+    descriptions = descriptions(data, opts)
+
+    {property_name, generated_prefixes} =
+      case property_names(descriptions, prefixes) do
+        {:ok, property_name, generated_prefixes} -> {property_name, generated_prefixes}
+        {:error, error} -> raise error
+      end
 
     {rdf_close, rdf_open} =
       Saxy.encode_to_iodata!(
-        {"rdf:RDF", ns_declarations(prefixes, base, implicit_base(opts)), [{:characters, "\n"}]}
+        {"rdf:RDF", ns_declarations(prefixes, generated_prefixes, base, opts),
+         [{:characters, "\n"}]}
       )
       |> List.pop_at(-1)
 
@@ -112,25 +191,35 @@ defmodule RDF.XML.Encoder do
       end
 
     Stream.concat([
-      if(Keyword.get(opts, :xml_declaration, true),
-        do: [~s[<?xml version="1.0" encoding="utf-8"?>\n]],
-        else: []
-      ),
+      opts |> xml_declaration() |> xml_declaration_line(),
       [rdf_open],
-      description_stream(input, base, prefixes, use_rdf_id, stream_mode),
+      description_stream(descriptions, base, prefixes, use_rdf_id, property_name, stream_mode),
       [rdf_close]
     ])
   end
 
-  defp input(data, opts) do
-    case Keyword.get(opts, :producer) do
-      fun when is_function(fun) -> fun.(data)
-      nil -> data
+  defp descriptions(data, opts) do
+    producer = Keyword.get(opts, :producer) || (& &1)
+
+    case producer.(data) do
+      %Graph{} = graph -> Graph.descriptions(graph)
+      descriptions -> descriptions
     end
   end
 
-  defp implicit_base(opts) do
-    Keyword.get(opts, :implicit_base, false)
+  defp xml_declaration(opts) do
+    case Keyword.get(opts, :xml_declaration, true) do
+      true -> [version: "1.0", encoding: :utf8]
+      false -> nil
+      xml_declaration when is_list(xml_declaration) -> xml_declaration
+    end
+  end
+
+  defp xml_declaration_line(nil), do: []
+
+  # Saxy encodes the declaration only together with an element.
+  defp xml_declaration_line(xml_declaration) do
+    [{"_", [], []} |> Saxy.encode!(xml_declaration) |> String.replace_suffix("<_/>", "\n")]
   end
 
   defp base_iri(nil, %Graph{base_iri: base}) when not is_nil(base), do: validate_base_iri(base)
@@ -175,57 +264,113 @@ defmodule RDF.XML.Encoder do
     end
   end
 
-  defp ns_declarations(prefixes, nil, _) do
-    prefixes
-    |> PrefixMap.to_sorted_list()
-    |> Enum.map(fn
-      {prefix, namespace} when prefix in [nil, :""] -> {"xmlns", to_string(namespace)}
-      {prefix, namespace} -> {"xmlns:#{prefix}", to_string(namespace)}
-    end)
+  defp ns_declarations(prefixes, generated_prefixes, base, opts) do
+    base_declaration(base, Keyword.get(opts, :implicit_base, false)) ++
+      Enum.map(PrefixMap.to_sorted_list(prefixes), &ns_declaration/1) ++
+      Enum.map(generated_prefixes, &ns_declaration/1)
   end
 
-  defp ns_declarations(prefixes, _, true) do
-    ns_declarations(prefixes, nil, true)
-  end
+  defp base_declaration(base, implicit_base) when is_nil(base) or implicit_base == true, do: []
+  defp base_declaration(base, _), do: [{"xml:base", to_string(base)}]
 
-  defp ns_declarations(prefixes, base, implicit_base) do
-    [{"xml:base", to_string(base)} | ns_declarations(prefixes, nil, implicit_base)]
-  end
+  defp ns_declaration({prefix, namespace}) when prefix in [nil, :""],
+    do: {"xmlns", to_string(namespace)}
 
-  defp document(graph, base, prefixes, use_rdf_id, opts) do
-    with {:ok, descriptions} <-
-           graph
-           |> input(opts)
-           |> descriptions(base, prefixes, use_rdf_id) do
-      {:ok,
-       element(
-         "rdf:RDF",
-         ns_declarations(prefixes, base, implicit_base(opts)),
-         descriptions
-       )}
+  defp ns_declaration({prefix, namespace}), do: {"xmlns:#{prefix}", to_string(namespace)}
+
+  # Returns a function for the names of the property elements and the generated prefixes to be
+  # declared on the root element. The function returns the name with the declarations, which
+  # are needed on the property element itself.
+  #
+  # The names of all properties are determined before the first description is encoded, since
+  # the root element precedes them in a stream. This also makes a property which can't be
+  # written an error before a file is opened.
+  defp property_names(descriptions, prefixes) when is_list(descriptions) do
+    properties = properties(descriptions)
+
+    with {:ok, names} <- map_while_ok(properties, &property_name(&1, prefixes)) do
+      # sorted for the same prefixes independent of the order of the descriptions
+      namespaces = for({namespace, _} <- names, uniq: true, do: namespace) |> Enum.sort()
+      generated_prefixes = Enum.zip(free_prefixes(prefixes), namespaces)
+      prefix_by_namespace = Map.new(generated_prefixes, fn {prefix, ns} -> {ns, prefix} end)
+
+      element_names =
+        Map.new(Enum.zip(properties, names), fn
+          {property, {namespace, local_name}} ->
+            {property, {prefix_by_namespace[namespace] <> ":" <> local_name, []}}
+
+          {property, name} ->
+            {property, {name, []}}
+        end)
+
+      {:ok, &Map.fetch(element_names, &1), generated_prefixes}
     end
   end
 
-  defp descriptions(%Graph{} = graph, base, prefixes, use_rdf_id) do
-    graph
-    |> Graph.descriptions()
-    |> descriptions(base, prefixes, use_rdf_id)
+  # What a producer returns may be lazy and must not be consumed twice.
+  defp property_names(_descriptions, prefixes) do
+    [prefix] = prefixes |> free_prefixes() |> Enum.take(1)
+
+    {:ok,
+     fn property ->
+       case property_name(property, prefixes) do
+         {:ok, {namespace, local_name}} ->
+           {:ok, {prefix <> ":" <> local_name, [ns_declaration({prefix, namespace})]}}
+
+         {:ok, name} ->
+           {:ok, {name, []}}
+
+         error ->
+           error
+       end
+     end, []}
   end
 
-  defp descriptions(input, base, prefixes, use_rdf_id) do
-    map_while_ok(input, &description(&1, base, prefixes, use_rdf_id))
+  defp properties(descriptions) do
+    for description <- descriptions,
+        {property, _} <- description.predications,
+        uniq: true,
+        do: property
   end
 
-  defp description_stream(%Graph{} = graph, base, prefixes, use_rdf_id, stream_mode) do
-    graph
-    |> Graph.descriptions()
-    |> description_stream(base, prefixes, use_rdf_id, stream_mode)
+  defp property_name(%IRI{value: value} = property, prefixes) do
+    name = qname(property, prefixes) || NCName.split(value)
+
+    if name do
+      {:ok, name}
+    else
+      {:error,
+       %EncodeError{
+         format: RDF.XML,
+         description:
+           "property #{value} can't be written in RDF/XML, " <>
+             "since it can't be split into a namespace and an XML name"
+       }}
+    end
   end
 
-  @dialyzer {:nowarn_function, description_stream: 5}
-  defp description_stream(input, base, prefixes, use_rdf_id, stream_mode) do
-    Stream.map(input, fn description ->
-      case description(description, base, prefixes, use_rdf_id) do
+  defp property_name(%BlankNode{} = property, _) do
+    {:error,
+     %EncodeError{
+       format: RDF.XML,
+       description: "blank node #{property} can't be written as a property in RDF/XML"
+     }}
+  end
+
+  # Strings, since atoms are not garbage collected and their number depends on the data.
+  defp free_prefixes(prefixes) do
+    given = prefixes |> PrefixMap.prefixes() |> MapSet.new(&to_string/1)
+
+    1
+    |> Stream.iterate(&(&1 + 1))
+    |> Stream.map(&"ns#{&1}")
+    |> Stream.reject(&(&1 in given))
+  end
+
+  @dialyzer {:nowarn_function, description_stream: 6}
+  defp description_stream(descriptions, base, prefixes, use_rdf_id, property_name, stream_mode) do
+    Stream.map(descriptions, fn description ->
+      case description(description, base, prefixes, use_rdf_id, property_name) do
         {:ok, simple_form} when stream_mode == :string ->
           Saxy.encode!(simple_form) <> "\n"
 
@@ -238,10 +383,10 @@ defmodule RDF.XML.Encoder do
     end)
   end
 
-  defp description(%Description{} = description, base, prefixes, use_rdf_id) do
+  defp description(%Description{} = description, base, prefixes, use_rdf_id, property_name) do
     {type_node, stripped_description} = type_node(description, prefixes)
 
-    with {:ok, predications} <- predications(stripped_description, base, prefixes) do
+    with {:ok, predications} <- predications(stripped_description, base, property_name) do
       {:ok,
        element(
          type_node || "rdf:Description",
@@ -285,46 +430,32 @@ defmodule RDF.XML.Encoder do
     {"rdf:about", attr_val_uri(iri, base)}
   end
 
-  defp predications(description, base, prefixes) do
-    flat_map_while_ok(description.predications, fn {predicate, objects} ->
-      predications_for_property(predicate, objects, base, prefixes)
+  defp predications(description, base, property_name) do
+    flat_map_while_ok(description.predications, fn {property, objects} ->
+      with {:ok, {name, declarations}} <- property_name.(property) do
+        {:ok, objects |> Map.keys() |> Enum.map(&statement(name, declarations, &1, base))}
+      end
     end)
   end
 
-  defp predications_for_property(property, objects, base, prefixes) do
-    if property_name = qname(property, prefixes) do
-      {:ok,
-       objects
-       |> Map.keys()
-       |> Enum.map(&statement(property_name, &1, base, prefixes))}
-    else
-      {:error,
-       %RDF.XML.EncodeError{message: "no namespace declaration for property #{property} found"}}
-    end
+  defp statement(name, declarations, %IRI{} = iri, base) do
+    element(name, declarations ++ [{"rdf:resource", attr_val_uri(iri, base)}], [])
   end
 
-  defp statement(property_name, %IRI{} = iri, base, _) do
-    element(property_name, [{"rdf:resource", attr_val_uri(iri, base)}], [])
-  end
-
-  defp statement(property_name, %BlankNode{value: value}, _base, _) do
-    element(property_name, [{"rdf:nodeID", value}], [])
+  defp statement(name, declarations, %BlankNode{value: value}, _base) do
+    element(name, declarations ++ [{"rdf:nodeID", value}], [])
   end
 
   @xml_literal IRI.to_string(RDF.XMLLiteral)
 
-  defp statement(property_name, %Literal{literal: %{datatype: @xml_literal}} = literal, _, _) do
-    element(
-      property_name,
-      [{"rdf:parseType", "Literal"}],
-      Literal.lexical(literal)
-    )
+  defp statement(name, declarations, %Literal{literal: %{datatype: @xml_literal}} = literal, _) do
+    element(name, declarations ++ [{"rdf:parseType", "Literal"}], Literal.lexical(literal))
   end
 
-  defp statement(property_name, %Literal{} = literal, base, _) do
+  defp statement(name, declarations, %Literal{} = literal, base) do
     element(
-      property_name,
-      literal_attributes(literal, base),
+      name,
+      declarations ++ literal_attributes(literal, base),
       [{:characters, Literal.lexical(literal)}]
     )
   end
@@ -346,11 +477,15 @@ defmodule RDF.XML.Encoder do
     String.replace_prefix(iri, base, "")
   end
 
-  defp qname(iri, prefixes) do
-    case PrefixMap.prefixed_name(prefixes, iri) do
-      nil -> nil
-      ":" <> name -> name
-      name -> name
-    end
+  # A prefix doesn't fit, if what it leaves of the IRI is not usable as the name of an element.
+  defp qname(%IRI{value: iri}, prefixes) do
+    Enum.find_value(prefixes, fn {prefix, namespace} ->
+      namespace = to_string(namespace)
+      local_name = String.replace_prefix(iri, namespace, "")
+
+      if local_name != iri and NCName.valid?(local_name) do
+        if prefix in [nil, :""], do: local_name, else: "#{prefix}:#{local_name}"
+      end
+    end)
   end
 end
