@@ -106,6 +106,7 @@ defmodule RDF.XML.MixProject do
   defp aliases do
     [
       earl_reports: &earl_reports/1,
+      bench: &bench/1,
       check: [
         "clean",
         "deps.unlock --check-unused",
@@ -115,6 +116,12 @@ defmodule RDF.XML.MixProject do
         "credo"
       ]
     ]
+  end
+
+  defp bench(args) do
+    Mix.Task.run("app.start")
+    Code.require_file("bench/support/setup.exs")
+    RDF.Bench.CLI.main(args)
   end
 
   defp earl_reports(_) do

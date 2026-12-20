@@ -29,6 +29,12 @@ rdf_xml-*.tar
 /priv/plts/*.plt
 /priv/plts/*.plt.hash
 
+# Ad-hoc benchmarks
+/bench/local/
+
+# Benchmark results
+/bench/results
+
 .tool-versions*
 
 /magma
