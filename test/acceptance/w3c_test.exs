@@ -25,7 +25,6 @@ defmodule RDF.XML.W3C.Test do
     end
 
     if TestSuite.test_name(test_case) in ["xml-canon-test001"] do
-      # Note, that this seems to have passed with Saxy < 1.5 just accidentally due to a bug in Saxy
       @tag earl_result: :failed
       @tag skip: "TODO: XML canonicalization is not supported"
     end

@@ -79,7 +79,7 @@ defmodule RDF.XML.MixProject do
     [
       rdf_ex_dep(:rdf, "~> 4.0"),
       {:nimble_options, "~> 1.0"},
-      {:saxy, "~> 1.2"},
+      {:saxy, "~> 1.7"},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: :dev, runtime: false},
       {:ex_doc, "~> 0.40", only: :dev, runtime: false},
