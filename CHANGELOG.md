@@ -51,9 +51,6 @@ This version requires RDF.ex 4.0 and adopts its new contract for serialization f
 - reading a file which is not valid UTF-8 returns an
   `RDF.Serialization.InvalidEncodingError`, where it returned an `IO.StreamError` or, with
   `stream: false`, an error which was not an exception before
-- `read_file/2` raises the `CaseClauseError` of Saxy for a document which ends within a
-  comment or a processing instruction before the root element, like `read_string/2` and
-  `read_stream/2` already did, where it returned this error before
 - `write_file/3` writes the file through a stream by default, like `write_file!/3` already
   did, since this is faster and needs less memory for large documents. So every description
   is written on a line of its own now, where the document was written in a single line
@@ -67,6 +64,10 @@ This version requires RDF.ex 4.0 and adopts its new contract for serialization f
 - a property element with more than one node element, text between the elements of a
   document and some invalid `rdf:ID` values raised errors of other kinds, instead of
   returning a parse error
+- a document which ends within a comment or a processing instruction before the root
+  element, e.g. after an aborted download, raised the `CaseClauseError` of Saxy when read
+  from a string or a stream, instead of returning a parse error; so did a byte there which
+  is not valid UTF-8
 - the encoder used a prefix also when the rest of the IRI of a property or type is not a
   valid name of an XML element (e.g. `ex:123`), so that the produced document was not
   well-formed

@@ -566,6 +566,36 @@ defmodule RDF.XML.DecoderTest do
     end
   end
 
+  test "an unfinished comment or processing instruction before the root element results in an error" do
+    # the error of the decoder, as long as Saxy raises here instead of returning one of its own
+    error = %ParseError{
+      format: RDF.XML,
+      description:
+        "unexpected end of input or invalid UTF-8 in a comment or processing instruction " <>
+          "before the root element"
+    }
+
+    for xml <- [
+          "<!-- c",
+          "<?p x",
+          "<!DOCTYPE a> <?p x",
+          # a byte which is not UTF-8, as in the header of a Latin-1 document
+          <<"<!-- ", 0xE9, " --><x/>">>
+        ] do
+      assert Decoder.decode(xml) == {:error, error}
+      assert Decoder.decode_from_stream([xml]) == {:error, error}
+      assert Decoder.decode_from_stream(for <<byte <- xml>>, do: <<byte>>) == {:error, error}
+
+      assert_raise ParseError, Exception.message(error), fn -> Decoder.decode!(xml) end
+    end
+  end
+
+  test "a CaseClauseError which is not raised by the XML parser itself is not turned into a parse error" do
+    stream = Stream.map(["<rdf:RDF"], fn _ -> raise CaseClauseError, term: :other end)
+
+    assert_raise CaseClauseError, fn -> Decoder.decode_from_stream(stream) end
+  end
+
   describe "the line of an error" do
     @xmlns ~S[xmlns:ex="http://example.com/" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"]
 

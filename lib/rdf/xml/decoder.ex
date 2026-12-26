@@ -89,7 +89,25 @@ defmodule RDF.XML.Decoder do
     end
   rescue
     # The check of rdf:ID values is not strict enough to reject all which don't result in an IRI.
-    error in RDF.IRI.InvalidError -> {:error, parse_error(error, nil)}
+    error in RDF.IRI.InvalidError ->
+      {:error, parse_error(error, nil)}
+
+    # Saxy has no clause for the end of the input and for invalid UTF-8 within a comment or a
+    # processing instruction before the root element (https://github.com/qcam/saxy/issues/150).
+    # Only an error which its parser raised itself is answered: the event handler runs in
+    # modules of its own, so that an error of the grammar is still raised.
+    error in CaseClauseError ->
+      case __STACKTRACE__ do
+        [{parser, _, _, _} | _] when parser in [Saxy.Parser.Binary, Saxy.Parser.Stream] ->
+          description =
+            "unexpected end of input or invalid UTF-8 in a comment or processing instruction " <>
+              "before the root element"
+
+          {:error, parse_error(%ParseError{description: description}, nil)}
+
+        stacktrace ->
+          reraise error, stacktrace
+      end
   end
 
   defp parse_string(string, initial_state) do

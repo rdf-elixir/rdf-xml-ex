@@ -265,6 +265,14 @@ defmodule RDF.XMLTest do
       File.write!(latin1, String.replace(@xml, "Foo", <<0xE9>>))
       File.write!(malformed, "<rdf:RDF")
 
+      # documents which end before the root element, e.g. after an aborted download
+      truncated =
+        for {xml, index} <- Enum.with_index(["<!-- c", "<?p x", "<!DOCTYPE a> <?p x"]) do
+          path = Path.join(tmp_dir, "truncated-#{index}.rdf")
+          File.write!(path, xml)
+          path
+        end
+
       for opts <- [[], [stream: true], [stream: false]] do
         assert {:error, %File.Error{reason: :enoent}} = RDF.XML.read_file(missing, opts)
         assert RDF.XML.read_file(latin1, opts) == {:error, %InvalidEncodingError{format: RDF.XML}}
@@ -280,6 +288,17 @@ defmodule RDF.XMLTest do
         assert RDF.XML.read_file(malformed, [base: "http://a#b#c"] ++ opts) ==
                  {:error,
                   %ParseError{format: RDF.XML, description: "invalid base URI: http://a#b#c"}}
+
+        for path <- truncated do
+          assert RDF.XML.read_file(path, opts) ==
+                   {:error,
+                    %ParseError{
+                      format: RDF.XML,
+                      description:
+                        "unexpected end of input or invalid UTF-8 in a comment or processing " <>
+                          "instruction before the root element"
+                    }}
+        end
       end
     end
 
