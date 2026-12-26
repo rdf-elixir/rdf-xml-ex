@@ -517,6 +517,129 @@ defmodule RDF.XML.EncoderTest do
              xml_description(~S[<rdf:type rdf:resource="http://example.com/123"/>])
   end
 
+  test "a type which is not an IRI is written as a property" do
+    for {type, property_element} <- [
+          {~B"b", ~S[<rdf:type rdf:nodeID="b"/>]},
+          {~L"Foo", ~S[<rdf:type>Foo</rdf:type>]}
+        ] do
+      graph = Graph.new({EX.S, RDF.type(), type}, prefixes: [ex: EX])
+
+      assert (result = Encoder.encode!(graph)) == xml_description(property_element)
+      assert graph |> Encoder.stream() |> Enum.at(2) == streamed_description(property_element)
+      assert result |> Decoder.decode!() |> Graph.isomorphic?(graph)
+    end
+  end
+
+  test "an IRI is the name of the node element also beside types which are not IRIs" do
+    graph =
+      Graph.new(
+        [{EX.S, RDF.type(), ~B"b"}, {EX.S, RDF.type(), EX.Class}, {EX.S, RDF.type(), ~L"Foo"}],
+        prefixes: [ex: EX]
+      )
+
+    description =
+      ~S[<ex:Class rdf:about="http://example.com/S">] <>
+        ~S[<rdf:type>Foo</rdf:type><rdf:type rdf:nodeID="b"/></ex:Class>]
+
+    assert (result = Encoder.encode!(graph)) ==
+             ~S[<?xml version="1.0" encoding="utf-8"?>] <>
+               ~S[<rdf:RDF xmlns:ex="http://example.com/" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">] <>
+               description <> ~S[</rdf:RDF>]
+
+    assert graph |> Encoder.stream() |> Enum.at(2) == description <> "\n"
+    assert result |> Decoder.decode!() |> Graph.isomorphic?(graph)
+  end
+
+  describe "syntax terms of RDF/XML" do
+    @syntax_terms ~w[RDF ID about parseType resource nodeID datatype Description li] ++
+                    ~w[aboutEach aboutEachPrefix bagID]
+
+    test "can't be written as properties" do
+      for term <- @syntax_terms do
+        graph = Graph.new([{EX.S, EX.p(), EX.O}, {EX.S, rdf(term), EX.O}], prefixes: [ex: EX])
+        error = syntax_term_error(term)
+
+        assert Encoder.encode(graph) == {:error, error}
+
+        # already by the call, not when the stream is consumed
+        assert_raise EncodeError, Exception.message(error), fn -> Encoder.stream(graph) end
+      end
+    end
+
+    test "are written as properties, when they are types" do
+      for term <- @syntax_terms do
+        graph = Graph.new({EX.S, RDF.type(), rdf(term)}, prefixes: [ex: EX])
+        property_element = ~s[<rdf:type rdf:resource="#{rdf(term)}"/>]
+
+        assert (result = Encoder.encode!(graph)) == xml_description(property_element)
+        assert graph |> Encoder.stream() |> Enum.at(2) == streamed_description(property_element)
+        assert result |> Decoder.decode!() |> Graph.triples() == Graph.triples(graph)
+      end
+    end
+
+    test "leave the name of the node element to another type" do
+      for term <- @syntax_terms do
+        graph =
+          Graph.new([{EX.S, RDF.type(), rdf(term)}, {EX.S, RDF.type(), RDF.NS.RDFS.Class}],
+            prefixes: [rdfs: RDF.NS.RDFS]
+          )
+
+        description =
+          ~S[<rdfs:Class rdf:about="http://example.com/S">] <>
+            ~s[<rdf:type rdf:resource="#{rdf(term)}"/></rdfs:Class>]
+
+        assert (result = Encoder.encode!(graph)) ==
+                 ~S[<?xml version="1.0" encoding="utf-8"?>] <>
+                   ~S[<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" ] <>
+                   ~S[xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#">] <>
+                   description <> ~S[</rdf:RDF>]
+
+        assert graph |> Encoder.stream() |> Enum.at(2) == description <> "\n"
+        assert result |> Decoder.decode!() |> Graph.triples() == Graph.triples(graph)
+      end
+    end
+
+    test "are recognized under every prefix of the RDF namespace" do
+      prefixes = [ex: EX, r: RDF.NS.RDF]
+
+      assert Graph.new({EX.S, rdf("li"), EX.O}, prefixes: prefixes) |> Encoder.encode() ==
+               {:error, syntax_term_error("li")}
+
+      graph = Graph.new({EX.S, RDF.type(), rdf("li")}, prefixes: prefixes)
+
+      assert graph |> Encoder.encode!() |> Decoder.decode!() |> Graph.triples() ==
+               Graph.triples(graph)
+    end
+
+    test "don't affect the other terms of the RDF namespace" do
+      graph =
+        Graph.new(
+          [
+            {EX.S, RDF.type(), rdf("Bag")},
+            {EX.S, RDF.type(), rdf("Property")},
+            {EX.S, rdf("_1"), EX.O},
+            {EX.S, rdf("Bag"), EX.O}
+          ],
+          prefixes: [ex: EX]
+        )
+
+      description =
+        ~S[<rdf:Bag rdf:about="http://example.com/S">] <>
+          ~S[<rdf:Bag rdf:resource="http://example.com/O"/>] <>
+          ~S[<rdf:_1 rdf:resource="http://example.com/O"/>] <>
+          ~S[<rdf:type rdf:resource="http://www.w3.org/1999/02/22-rdf-syntax-ns#Property"/>] <>
+          ~S[</rdf:Bag>]
+
+      assert (result = Encoder.encode!(graph)) ==
+               ~S[<?xml version="1.0" encoding="utf-8"?>] <>
+                 ~S[<rdf:RDF xmlns:ex="http://example.com/" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">] <>
+                 description <> ~S[</rdf:RDF>]
+
+      assert graph |> Encoder.stream() |> Enum.at(2) == description <> "\n"
+      assert result |> Decoder.decode!() |> Graph.triples() == Graph.triples(graph)
+    end
+  end
+
   test "stream/2" do
     expected_result =
       ~s[<?xml version="1.0" encoding="utf-8"?>\n] <>
@@ -611,6 +734,10 @@ defmodule RDF.XML.EncoderTest do
       ~S[</rdf:RDF>]
   end
 
+  def streamed_description(triples) do
+    ~s[<rdf:Description rdf:about="http://example.com/S">#{triples}</rdf:Description>\n]
+  end
+
   def xml_description_with_base(triples, opts \\ []) do
     base = Keyword.get(opts, :base, EX.__base_iri__())
     subject = Keyword.get(opts, :subject, ~S[rdf:about="S"])
@@ -621,5 +748,16 @@ defmodule RDF.XML.EncoderTest do
       triples <>
       ~S[</rdf:Description>] <>
       ~S[</rdf:RDF>]
+  end
+
+  def rdf(term), do: RDF.iri(RDF.__base_iri__() <> term)
+
+  def syntax_term_error(term) do
+    %EncodeError{
+      format: RDF.XML,
+      description:
+        "property #{rdf(term)} can't be written in RDF/XML, " <>
+          "which reserves it as a term of its syntax"
+    }
   end
 end

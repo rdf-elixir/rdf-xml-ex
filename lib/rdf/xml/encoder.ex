@@ -89,7 +89,10 @@ defmodule RDF.XML.Encoder do
   </rdf:RDF>)
 
   A property without such a name at its end, e.g. `http://example.com/123`, can't be written
-  in RDF/XML at all, which is an `RDF.Serialization.EncodeError`.
+  in RDF/XML at all, which is an `RDF.Serialization.EncodeError`. The same holds for the
+  properties which RDF/XML reserves as terms of its syntax: `rdf:RDF`, `rdf:ID`, `rdf:about`,
+  `rdf:parseType`, `rdf:resource`, `rdf:nodeID`, `rdf:datatype`, `rdf:Description`, `rdf:li`,
+  `rdf:aboutEach`, `rdf:aboutEachPrefix` and `rdf:bagID`.
 
   ## Producer functions
 
@@ -123,9 +126,22 @@ defmodule RDF.XML.Encoder do
 
   alias RDF.{Description, Graph, Dataset, IRI, BlankNode, Literal, LangString, XSD, PrefixMap}
   alias RDF.Serialization.EncodeError
-  alias RDF.XML.NCName
+  alias RDF.XML.{Decoder, NCName}
   import RDF.Utils
   import Saxy.XML
+
+  @rdf_ns RDF.NS.RDF.__base_iri__()
+
+  # The syntaxTerms and oldTerms of the grammar as IRIs, since the RDF namespace can be bound
+  # to any prefix. None of them can be written as the name of an element: the grammar excludes
+  # them from the names of node elements and of property elements, except for a node element
+  # rdf:Description, which is the one without a type, and a property element rdf:li, which
+  # stands for rdf:_n.
+  @syntax_terms Enum.map(
+                  ["rdf:Description", "rdf:li"] ++
+                    Decoder.core_syntax_terms() ++ Decoder.old_terms(),
+                  fn "rdf:" <> name -> @rdf_ns <> name end
+                )
 
   @doc """
   Encodes the given RDF `data` structure to an RDF/XML string.
@@ -260,7 +276,7 @@ defmodule RDF.XML.Encoder do
     if PrefixMap.has_prefix?(prefixes, :rdf) do
       prefixes
     else
-      PrefixMap.put(prefixes, :rdf, RDF.NS.RDF.__base_iri__())
+      PrefixMap.put(prefixes, :rdf, @rdf_ns)
     end
   end
 
@@ -333,6 +349,15 @@ defmodule RDF.XML.Encoder do
         do: property
   end
 
+  defp property_name(%IRI{value: value}, _prefixes) when value in @syntax_terms do
+    {:error,
+     %EncodeError{
+       format: RDF.XML,
+       description:
+         "property #{value} can't be written in RDF/XML, which reserves it as a term of its syntax"
+     }}
+  end
+
   defp property_name(%IRI{value: value} = property, prefixes) do
     name = qname(property, prefixes) || NCName.split(value)
 
@@ -396,14 +421,20 @@ defmodule RDF.XML.Encoder do
     end
   end
 
+  # A type which can't be the name of the node element stays in the description and is written
+  # as an rdf:type property element, which is possible for every type.
   defp type_node(description, prefixes) do
     description
     |> Description.get(RDF.type())
     |> List.wrap()
-    |> Enum.find_value(fn object ->
-      if qname = qname(object, prefixes) do
-        {qname, object}
-      end
+    |> Enum.find_value(fn
+      %IRI{value: iri} = type when iri not in @syntax_terms ->
+        if qname = qname(type, prefixes) do
+          {qname, type}
+        end
+
+      _ ->
+        nil
     end)
     |> case do
       nil -> {nil, description}

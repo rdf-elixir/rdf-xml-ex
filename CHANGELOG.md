@@ -75,6 +75,14 @@ This version requires RDF.ex 4.0 and adopts its new contract for serialization f
   `http://example.com/http://example.com/p` was written as `ex:p`
 - a blank node as a property raised a `FunctionClauseError` when encoding, instead of
   returning an error
+- a blank node or a literal as an `rdf:type` raised a `FunctionClauseError` when encoding,
+  so that such a graph could not be written at all; these types are written as `rdf:type`
+  property elements now
+- the encoder used the terms which RDF/XML reserves for its syntax (e.g. `rdf:about`,
+  `rdf:Description` or `rdf:li`) as names of elements, when they occurred as a property or
+  as a type, so that the produced document was rejected by parsers or read back as other
+  triples. Such a type is written as an `rdf:type` property element now, and such a
+  property, which can't be written in RDF/XML, returns an `RDF.Serialization.EncodeError`.
 - the `:xml_declaration` option of the encoder was ignored by the write functions which use
   a stream, when given as a keyword list
 - `use_rdf_id: nil` raised a `FunctionClauseError` when encoding to a stream

@@ -43,6 +43,24 @@ defmodule RDF.XMLTest do
         "since it can't be split into a namespace and an XML name"
   }
 
+  # a property which RDF/XML reserves as a term of its syntax
+  @syntax_term_graph Graph.add(
+                       @graph,
+                       {~I<http://example.com/S>,
+                        ~I<http://www.w3.org/1999/02/22-rdf-syntax-ns#li>, ~L"Foo"}
+                     )
+  @syntax_term_error %EncodeError{
+    format: RDF.XML,
+    description:
+      "property http://www.w3.org/1999/02/22-rdf-syntax-ns#li can't be written in RDF/XML, " <>
+        "which reserves it as a term of its syntax"
+  }
+
+  @unwritable_graphs [
+    {@unwritable_graph, @encode_error},
+    {@syntax_term_graph, @syntax_term_error}
+  ]
+
   describe "format declaration" do
     test "metadata" do
       assert RDF.XML.name() == :rdf_xml
@@ -265,20 +283,21 @@ defmodule RDF.XMLTest do
       end
     end
 
-    test "an encoder error on writing is returned before the file is touched",
-         %{tmp_dir: tmp_dir} do
+    test "an encoder error on writing is returned before the file is touched", %{tmp_dir: tmp_dir} do
       new = Path.join(tmp_dir, "new.rdf")
       existing = Path.join(tmp_dir, "existing.rdf")
       File.write!(existing, @xml)
 
-      for opts <- [[], [stream: true], [stream: false]], path <- [new, existing] do
+      for {graph, error} <- @unwritable_graphs,
+          opts <- [[], [stream: true], [stream: false]],
+          path <- [new, existing] do
         opts = [force: true] ++ opts
 
-        assert RDF.XML.write_file(@unwritable_graph, path, opts) == {:error, @encode_error}
-        assert RDF.write_file(@unwritable_graph, path, opts) == {:error, @encode_error}
+        assert RDF.XML.write_file(graph, path, opts) == {:error, error}
+        assert RDF.write_file(graph, path, opts) == {:error, error}
 
-        assert_raise EncodeError, Exception.message(@encode_error), fn ->
-          RDF.XML.write_file!(@unwritable_graph, path, opts)
+        assert_raise EncodeError, Exception.message(error), fn ->
+          RDF.XML.write_file!(graph, path, opts)
         end
       end
 
@@ -291,8 +310,10 @@ defmodule RDF.XMLTest do
       path = Path.join(tmp_dir, "example.rdf")
       producer = &Stream.map(Graph.descriptions(&1), fn description -> description end)
 
-      assert RDF.XML.write_file(@unwritable_graph, path, producer: producer) ==
-               {:error, @encode_error}
+      for {graph, error} <- @unwritable_graphs do
+        assert RDF.XML.write_file(graph, path, force: true, producer: producer) ==
+                 {:error, error}
+      end
     end
   end
 end
