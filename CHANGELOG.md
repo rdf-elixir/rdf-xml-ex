@@ -83,6 +83,9 @@ This version requires RDF.ex 4.0 and adopts its new contract for serialization f
   as a type, so that the produced document was rejected by parsers or read back as other
   triples. Such a type is written as an `rdf:type` property element now, and such a
   property, which can't be written in RDF/XML, returns an `RDF.Serialization.EncodeError`.
+- the encoder chose between several prefixes which fit a property or type, e.g. two prefixes
+  for the same namespace, by their internal order, so that the same graph could be written
+  in different ways; it uses the first in alphabetical order now
 - the `:xml_declaration` option of the encoder was ignored by the write functions which use
   a stream, when given as a keyword list
 - `use_rdf_id: nil` raised a `FunctionClauseError` when encoding to a stream

@@ -22,6 +22,7 @@ defmodule RDF.XML.Encoder do
       which a `RDF.PrefixMap` can be created with `RDF.PrefixMap.new/1`.
       If not specified the ones from the given graph are used or if these are also not
       present the `RDF.default_prefixes/0`.
+      When several prefixes fit an IRI, the first in alphabetical order is used.
       Namespaces of properties which are missing are declared under generated prefixes.
       See below.
       """
@@ -154,7 +155,7 @@ defmodule RDF.XML.Encoder do
   @spec encode(Graph.t(), keyword) :: {:ok, String.t()} | {:error, Exception.t()}
   def encode(data, opts \\ []) do
     base = Keyword.get(opts, :base, Keyword.get(opts, :base_iri)) |> base_iri(data)
-    prefixes = Keyword.get(opts, :prefixes) |> prefix_map(data)
+    prefixes = Keyword.get(opts, :prefixes) |> prefixes(data)
     use_rdf_id = Keyword.get(opts, :use_rdf_id) || false
     descriptions = data |> descriptions(opts) |> Enum.to_list()
 
@@ -181,7 +182,7 @@ defmodule RDF.XML.Encoder do
   @spec stream(Graph.t(), keyword) :: Enumerable.t()
   def stream(data, opts \\ []) do
     base = Keyword.get(opts, :base, Keyword.get(opts, :base_iri)) |> base_iri(data)
-    prefixes = Keyword.get(opts, :prefixes) |> prefix_map(data)
+    prefixes = Keyword.get(opts, :prefixes) |> prefixes(data)
     use_rdf_id = Keyword.get(opts, :use_rdf_id) || false
     stream_mode = Keyword.get(opts, :mode, :string)
     descriptions = descriptions(data, opts)
@@ -249,10 +250,11 @@ defmodule RDF.XML.Encoder do
     to_string(%{uri | fragment: nil})
   end
 
-  defp prefix_map(prefixes, data) do
+  defp prefixes(prefixes, data) do
     prefixes
     |> given_prefix_map(data)
     |> ensure_rdf_prefix()
+    |> PrefixMap.to_sorted_list()
   end
 
   defp given_prefix_map(nil, %Graph{prefixes: prefixes}) when not is_nil(prefixes), do: prefixes
@@ -282,7 +284,7 @@ defmodule RDF.XML.Encoder do
 
   defp ns_declarations(prefixes, generated_prefixes, base, opts) do
     base_declaration(base, Keyword.get(opts, :implicit_base, false)) ++
-      Enum.map(PrefixMap.to_sorted_list(prefixes), &ns_declaration/1) ++
+      Enum.map(prefixes, &ns_declaration/1) ++
       Enum.map(generated_prefixes, &ns_declaration/1)
   end
 
@@ -384,7 +386,7 @@ defmodule RDF.XML.Encoder do
 
   # Strings, since atoms are not garbage collected and their number depends on the data.
   defp free_prefixes(prefixes) do
-    given = prefixes |> PrefixMap.prefixes() |> MapSet.new(&to_string/1)
+    given = MapSet.new(prefixes, fn {prefix, _} -> to_string(prefix) end)
 
     1
     |> Stream.iterate(&(&1 + 1))

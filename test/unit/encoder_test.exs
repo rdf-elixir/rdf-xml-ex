@@ -324,6 +324,26 @@ defmodule RDF.XML.EncoderTest do
                ~S[</rdf:RDF>]
   end
 
+  test "of several prefixes which fit an IRI the first in alphabetical order is used" do
+    graph = Graph.new([{EX.S, RDF.type(), EX.Class}, {EX.S, EX.p(), EX.O}])
+
+    description =
+      ~S[<an_example:Class rdf:about="http://example.com/S">] <>
+        ~S[<an_example:p rdf:resource="http://example.com/O"/></an_example:Class>]
+
+    # in whatever order they are given
+    for prefixes <- [[ex: EX, an_example: EX], [an_example: EX, ex: EX]] do
+      assert (result = Encoder.encode!(graph, prefixes: prefixes)) ==
+               ~S[<?xml version="1.0" encoding="utf-8"?>] <>
+                 ~S[<rdf:RDF xmlns:an_example="http://example.com/" xmlns:ex="http://example.com/" ] <>
+                 ~S[xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">] <>
+                 description <> ~S[</rdf:RDF>]
+
+      assert graph |> Encoder.stream(prefixes: prefixes) |> Enum.at(2) == description <> "\n"
+      assert result |> Decoder.decode!() |> Graph.triples() == Graph.triples(graph)
+    end
+  end
+
   describe "properties without a fitting prefix" do
     @rdf_ns ~S[xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"]
 
@@ -600,6 +620,7 @@ defmodule RDF.XML.EncoderTest do
     end
 
     test "are recognized under every prefix of the RDF namespace" do
+      # r is used for the RDF namespace here, since it precedes rdf
       prefixes = [ex: EX, r: RDF.NS.RDF]
 
       assert Graph.new({EX.S, rdf("li"), EX.O}, prefixes: prefixes) |> Encoder.encode() ==
@@ -607,8 +628,20 @@ defmodule RDF.XML.EncoderTest do
 
       graph = Graph.new({EX.S, RDF.type(), rdf("li")}, prefixes: prefixes)
 
-      assert graph |> Encoder.encode!() |> Decoder.decode!() |> Graph.triples() ==
-               Graph.triples(graph)
+      description =
+        ~S[<rdf:Description rdf:about="http://example.com/S">] <>
+          ~S[<r:type rdf:resource="http://www.w3.org/1999/02/22-rdf-syntax-ns#li"/>] <>
+          ~S[</rdf:Description>]
+
+      assert (result = Encoder.encode!(graph)) ==
+               ~S[<?xml version="1.0" encoding="utf-8"?>] <>
+                 ~S[<rdf:RDF xmlns:ex="http://example.com/" ] <>
+                 ~S[xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" ] <>
+                 ~S[xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">] <>
+                 description <> ~S[</rdf:RDF>]
+
+      assert graph |> Encoder.stream() |> Enum.at(2) == description <> "\n"
+      assert result |> Decoder.decode!() |> Graph.triples() == Graph.triples(graph)
     end
 
     test "don't affect the other terms of the RDF namespace" do
